@@ -19,7 +19,8 @@ float sepal(vec3 q,float len,float wid,float th,float lift,float curl){
   q.y+=curl*q.z*q.z;
   float t=clamp(q.x/len,0.,1.);
   q.z*=1.+1.25*t*t;
-  return sdEll(q-vec3(len*.5,0.,0.),vec3(len*.5,th,wid));
+  float ridge=.0032*cos(q.z*58.)*smoothstep(.04,.35,t)*smoothstep(1.,.7,t);
+  return sdEll(q-vec3(len*.5,0.,0.),vec3(len*.5,th,wid))-ridge;
 }
 
 float whorl(vec3 p,float off,float len,float wid,float th,float lift,float curl,float ph){
@@ -81,6 +82,28 @@ vec3 film(float x){
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 
+// floating gold dust: three depth layers of soft points drifting upward
+vec3 dust(vec2 uv,float t){
+  vec3 c=vec3(0.);
+  for(int l=0;l<3;l++){
+    float fl=float(l);
+    float sc=7.+fl*6.;
+    vec2 g=uv*sc+vec2(uMouse.x*(.15+fl*.12),t*(.05+fl*.025)-uMouse.y*.08);
+    vec2 id=floor(g),f=fract(g)-.5;
+    float h=hash(id+fl*17.3);
+    if(h>.9){
+      vec2 o=vec2(hash(id+3.1),hash(id+7.7))-.5;
+      o+=.18*vec2(sin(t*.7+h*40.),cos(t*.5+h*23.));
+      float d=length(f-o*.7);
+      float tw=.55+.45*sin(t*(1.5+h*2.)+h*60.);
+      float sz=.018+.022*(2.-fl);
+      float soft=fl<.5?.0:.6;
+      c+=mix(vec3(1.,.62,.26),vec3(1.,.84,.6),h)*smoothstep(sz,sz*soft,d)*tw*(fl<.5?.16:.4);
+    }
+  }
+  return c;
+}
+
 void main(){
   vec2 frag=gl_FragCoord.xy;
   vec2 uv=(frag-.5*uRes)/uRes.y;
@@ -88,6 +111,10 @@ void main(){
   float r0=length(uv-uCenter);
   vec3 bg=mix(vec3(.016,.042,.045),vec3(.003,.008,.009),smoothstep(0.,1.,r0/uScale*.75));
   bg+=vec3(.9,.55,.25)*.035*exp(-r0*r0/(uScale*uScale)*3.);
+  vec2 lp=(uv-uCenter)/uScale;
+  float shaft=exp(-lp.x*lp.x*9./(1.+max(lp.y,0.)*1.6))*smoothstep(-.35,.9,lp.y);
+  bg+=vec3(.75,.85,.82)*.06*shaft;
+  bg+=vec3(1.,.6,.28)*.06*exp(-(lp.x*lp.x*3.5+(lp.y+.36)*(lp.y+.36)*60.));
   vec3 ro=vec3(0.,.1,7.2);
   vec3 rd=normalize(vec3(ou,-3.1));
   vec3 col=bg;
@@ -115,22 +142,27 @@ void main(){
       vec3 p=ro+rd*tmin;m=map(p);vec3 n=nrm(p);vec3 v=-rd;
       float ndv=clamp(dot(n,v),0.,1.);
       vec3 r=reflect(rd,n);
-      float ao=clamp(map(p+n*.06).x/.06,0.,1.)*.5+clamp(map(p+n*.16).x/.16,0.,1.)*.5;
+      float ao=clamp(map(p+n*.05).x/.05,0.,1.)*.3+clamp(map(p+n*.14).x/.14,0.,1.)*.4+clamp(map(p+n*.3).x/.3,0.,1.)*.3;
       vec3 sc;
       if(m.y>1.5){
         vec3 amber=vec3(1.,.66,.28);
-        sc=amber*(1.6+2.4*pow(1.-ndv,2.))+env(r)*.25;
+        float spark=pow(hash(floor(n.xy*40.)+floor(uTime*3.)),24.);
+        sc=amber*(1.5+2.6*pow(1.-ndv,2.))+env(r)*.35+vec3(1.,.95,.85)*spark*2.;
       }else{
         float fr=.06+.94*pow(1.-ndv,5.);
-        vec3 tint=film(ndv*1.25+p.y*.35+uTime*.03);
-        vec3 spec=env(r)*mix(tint*.92,vec3(1.),fr);
+        vec3 tint=film(ndv*1.6+p.y*.35+uTime*.03);
+        vec3 pearl=film(ndv*3.2+.4+p.x*.2);
+        vec3 spec=env(r)*mix(tint*.92,mix(vec3(1.),pearl,.55),fr);
         float core=exp(-max(length(p-vec3(0.,-.12,0.))-.2,0.)*3.2);
-        sc=spec*mix(.35,1.,ao)+vec3(1.,.6,.25)*core*.22*(.3+.7*ndv);
+        float rim=pow(1.-ndv,3.);
+        sc=spec*mix(.3,1.,ao)+vec3(1.,.6,.25)*core*.24*(.3+.7*ndv)+vec3(1.,.7,.42)*rim*.22*ao;
       }
       col=mix(bg,sc,cov);
     }
   }
   col+=vec3(1.,.62,.3)*glow;
+  col+=dust(uv,uTime)*(1.-.6*smoothstep(.0,.2,glow));
+  col*=1.-.32*smoothstep(.55,1.25,length((frag/uRes-.5)*vec2(uRes.x/uRes.y,1.)));
   col=aces(col*1.08);
   col=pow(col,vec3(1./2.2));
   col+=(hash(frag+fract(uTime))-.5)*.018;
